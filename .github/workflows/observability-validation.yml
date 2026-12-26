@@ -1,0 +1,68 @@
+name: Validate Agent Gateway Observability
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: observability-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Check expected files
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in AGENTS.md otel-collector.yaml prometheus-alerts.yaml prometheus-alerts.test.yaml STAGING-CHECKLIST.md MTLS-TEST-CHECKLIST.md STAGING-ROLLBACK.md CI-SECRETS.md staging-rollback-test.sh runbook-alerts.md; do
+            test -f "$file" || { echo "Missing $file"; exit 1; }
+          done
+
+      - name: Validate Prometheus rules and tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/work:ro" -w /work --entrypoint /bin/promtool prom/prometheus@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06 check rules prometheus-alerts.yaml
+          docker run --rm -v "$PWD:/work:ro" -w /work --entrypoint /bin/promtool prom/prometheus@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06 test rules prometheus-alerts.test.yaml
+
+      - name: Validate OpenTelemetry Collector configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/work:ro" -w /work --entrypoint /otelcol-contrib otel/opentelemetry-collector-contrib@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0 validate --config=/work/otel-collector.yaml
+
+  security-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Scan vulnerabilities, secrets and misconfigurations
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          severity: CRITICAL,HIGH
+          exit-code: '1'
+          format: table
+
+      - name: Shell syntax validation
+        shell: bash
+        run: bash -n staging-rollback-test.sh

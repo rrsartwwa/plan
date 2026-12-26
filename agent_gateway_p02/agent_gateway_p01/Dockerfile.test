@@ -1,0 +1,15 @@
+FROM python:3.12-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WORKDIR /app
+COPY requirements.txt ./root-requirements.txt
+COPY agent_gateway_p02/agent_gateway_p01/requirements-test.txt ./requirements-test.txt
+COPY agent_gateway_p02/agent_gateway_p01/requirements-worker.txt ./requirements-worker.txt
+RUN python -m pip install --no-cache-dir --upgrade 'pip>=26.2,<27' \
+    && python -m pip install --no-cache-dir -r root-requirements.txt -r requirements-test.txt
+COPY agent_gateway ./agent_gateway
+COPY tests/security ./tests/security
+COPY agent_gateway_p02/agent_gateway_p01/worker ./worker
+COPY agent_gateway_p02/agent_gateway_p01/publisher ./publisher
+COPY agent_gateway_p02/agent_gateway_p01/tests ./p0_tests
+USER 10001:10001
+CMD ["pytest", "-q", "-p", "no:cacheprovider", "tests/security", "p0_tests"]

@@ -1,0 +1,50 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: gateway
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: local_admin_only
+    ports:
+      - '127.0.0.1:55432:5432'
+    volumes:
+      - ./migrations/001_up.sql:/docker-entrypoint-initdb.d/001_up.sql:ro
+      - ./docker/002_roles.sql:/docker-entrypoint-initdb.d/002_roles.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d gateway']
+      interval: 3s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '127.0.0.1:56379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 3s
+      retries: 20
+  worker:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://gateway_runtime:dev_only_password@postgres:5432/gateway
+      REDIS_URL: redis://redis:6379/0
+      STREAM_NAME: gateway.tasks
+      CONSUMER_GROUP: gateway-workers
+      WORKER_ID: worker-1
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    restart: unless-stopped
+    security_opt: ['no-new-privileges:true']
+    read_only: true
+    tmpfs: ['/tmp']
+    user: '10001:10001'
+  tests:
+    build: .
+    profiles: ['test']
+    command: ['pytest', '-q', 'tests/test_rls.py']
+    environment:
+      RLS_TEST_DSN: postgresql://gateway_runtime:dev_only_password@postgres:5432/gateway
+      RLS_ADMIN_DSN: postgresql://postgres:local_admin_only@postgres:5432/gateway
+    depends_on:
+      postgres: {condition: service_healthy}

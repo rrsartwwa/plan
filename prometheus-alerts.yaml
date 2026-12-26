@@ -1,0 +1,55 @@
+# Example thresholds only; review against approved SLOs and observed baselines.
+groups:
+  - name: agent-gateway-availability
+    rules:
+      - alert: AgentGatewayTargetDown
+        expr: up{job="agent-gateway"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          priority: P0
+        annotations:
+          summary: "Agent Gateway scrape target unavailable"
+          description: "Prometheus cannot scrape agent-gateway for 2 minutes. Check target discovery and service health."
+      - alert: AgentGatewayHigh5xxRate
+        expr: |
+          (sum(rate(agent_gateway_requests_total{status_class="5xx"}[5m]))
+           / clamp_min(sum(rate(agent_gateway_requests_total[5m])), 1e-9)) > 0.05
+          and sum(rate(agent_gateway_requests_total[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: critical
+          priority: P1
+        annotations:
+          summary: "Agent Gateway HTTP 5xx ratio above example threshold"
+          description: "5xx ratio above 5% with nontrivial traffic; confirm SLO before production use."
+      - alert: AgentGatewayHighP95Latency
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(agent_gateway_request_duration_seconds_bucket[5m]))) > 2
+          and sum(rate(agent_gateway_request_duration_seconds_count[5m])) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+          priority: P1
+        annotations:
+          summary: "Agent Gateway p95 latency exceeds example threshold"
+          description: "p95 request duration above 2 seconds; tune threshold and histogram buckets."
+      - alert: AgentGatewayWorkerFailures
+        expr: |
+          sum(rate(agent_gateway_worker_jobs_total{outcome="failed"}[10m])) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+          priority: P1
+        annotations:
+          summary: "Python worker failure rate elevated"
+          description: "Worker failures exceed example rate of 0.1 jobs/second."
+      - alert: AgentGatewayMetricsMissing
+        expr: absent(agent_gateway_requests_total)
+        for: 10m
+        labels:
+          severity: warning
+          priority: P1
+        annotations:
+          summary: "Agent Gateway request metric missing"
+          description: "Check instrumentation, exporter, and Prometheus scrape configuration."

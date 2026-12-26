@@ -1,0 +1,115 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: gateway
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: local_admin_only
+    ports:
+      - '127.0.0.1:55432:5432'
+    volumes:
+      - ./migrations/001_up.sql:/docker-entrypoint-initdb.d/001_up.sql:ro
+      - ./migrations/002_up.sql:/docker-entrypoint-initdb.d/002_up.sql:ro
+      - ./migrations/003_up.sql:/docker-entrypoint-initdb.d/003_up.sql:ro
+      - ./migrations/004_up.sql:/docker-entrypoint-initdb.d/004_up.sql:ro
+      - ./migrations/005_up.sql:/docker-entrypoint-initdb.d/005_up.sql:ro
+      - ./docker/002_roles.sql:/docker-entrypoint-initdb.d/010_gateway_roles.sql:ro
+      - ./docker/003_test_delete_role.sql:/docker-entrypoint-initdb.d/011_test_delete_role.sql:ro
+      - ./docker/004_worker_role.sql:/docker-entrypoint-initdb.d/012_worker_role.sql:ro
+      - ./docker/005_publisher_role.sql:/docker-entrypoint-initdb.d/013_publisher_role.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d gateway']
+      interval: 3s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '127.0.0.1:56379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 3s
+      retries: 20
+  worker:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://worker_runtime:worker_dev_only_password@postgres:5432/gateway
+      REDIS_URL: redis://redis:6379/0
+      STREAM_NAME: gateway.tasks
+      CONSUMER_GROUP: gateway-workers
+      WORKER_ID: worker-1
+      TASK_CONTEXT_ISSUER: "${TASK_CONTEXT_ISSUER:-agent-gateway}"
+      TASK_CONTEXT_AUDIENCE: "${TASK_CONTEXT_AUDIENCE:-agent-worker}"
+      TASK_CONTEXT_PUBLIC_KEYS_JSON: "${TASK_CONTEXT_PUBLIC_KEYS_JSON:-}"
+      TASK_CONTEXT_MAX_LIFETIME_SECONDS: "${TASK_CONTEXT_MAX_LIFETIME_SECONDS:-900}"
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    restart: unless-stopped
+    security_opt: ['no-new-privileges:true']
+    read_only: true
+    tmpfs: ['/tmp']
+    user: '10001:10001'
+  publisher:
+    build:
+      context: .
+      dockerfile: Dockerfile.publisher
+    environment:
+      PUBLISHER_DATABASE_URL: postgresql://publisher_runtime:publisher_dev_only_password@postgres:5432/gateway
+      REDIS_URL: redis://redis:6379/0
+      STREAM_NAME: gateway.tasks
+      PUBLISHER_ID: publisher-1
+      PUBLISHER_LEASE_SECONDS: '30'
+      PUBLISHER_BATCH_SIZE: '100'
+      PUBLISHER_MAX_ATTEMPTS: '8'
+      PUBLISHER_RETRY_BASE_SECONDS: '1'
+      PUBLISHER_RETRY_MAX_SECONDS: '300'
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    restart: unless-stopped
+    security_opt: ['no-new-privileges:true']
+    read_only: true
+    tmpfs: ['/tmp']
+    user: '10001:10001'
+  tests:
+    build:
+      context: ../..
+      dockerfile: agent_gateway_p02/agent_gateway_p01/Dockerfile.test
+    profiles: ['test']
+    command: ['pytest', '-q', '-p', 'no:cacheprovider', 'tests/security', 'p0_tests']
+    environment:
+      RLS_TEST_DSN: postgresql://gateway_runtime:dev_only_password@postgres:5432/gateway
+      RLS_ADMIN_DSN: postgresql://postgres:local_admin_only@postgres:5432/gateway
+      DATABASE_URL: postgresql://worker_runtime:worker_dev_only_password@postgres:5432/gateway
+      GATEWAY_DATABASE_URL: postgresql://gateway_runtime:dev_only_password@postgres:5432/gateway
+      PUBLISHER_DATABASE_URL: postgresql://publisher_runtime:publisher_dev_only_password@postgres:5432/gateway
+      REDIS_URL: redis://redis:6379/0
+      PYTHONPATH: /app:/app/p0_tests
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+  gateway:
+    build:
+      context: ../..
+      dockerfile: Dockerfile.gateway
+    environment:
+      GATEWAY_DATABASE_URL: postgresql://gateway_runtime:dev_only_password@postgres:5432/gateway
+      JWT_SECRET: "${JWT_SECRET:-local_gateway_secret_change_me_before_use_123456}"
+      JWT_ISSUER: "${JWT_ISSUER:-agent-gateway-local}"
+      JWT_AUDIENCE: "${JWT_AUDIENCE:-agent-gateway-api}"
+      TASK_CONTEXT_PRIVATE_KEY_PEM: "${TASK_CONTEXT_PRIVATE_KEY_PEM:-}"
+      TASK_CONTEXT_KEY_ID: "${TASK_CONTEXT_KEY_ID:-}"
+      TASK_CONTEXT_ISSUER: "${TASK_CONTEXT_ISSUER:-agent-gateway}"
+      TASK_CONTEXT_AUDIENCE: "${TASK_CONTEXT_AUDIENCE:-agent-worker}"
+      AGENT_MAX_TOOL_CALLS: '50'
+      AGENT_MAX_BUDGET_USD: '2.0'
+    ports:
+      - '127.0.0.1:8000:8000'
+    depends_on:
+      postgres: {condition: service_healthy}
+    restart: unless-stopped
+    security_opt: ['no-new-privileges:true']
+    read_only: true
+    tmpfs: ['/tmp']
+    user: '10001:10001'

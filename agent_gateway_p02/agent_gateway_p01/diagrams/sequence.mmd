@@ -1,0 +1,35 @@
+sequenceDiagram
+    autonumber
+    participant CI as CI/CD
+    participant DB as PostgreSQL
+    participant GW as FastAPI Gateway
+    participant OP as Outbox Publisher
+    participant RS as Redis Streams
+    participant WK as Python Worker
+    participant TL as Tool
+    CI->>DB: Apply migrations 001-004 (migration role)
+    CI->>DB: Run pytest RLS suite (runtime role)
+    CI->>GW: Deploy FastAPI Gateway
+    CI->>OP: Deploy dedicated Outbox Publisher
+    CI->>WK: Deploy Worker
+    GW->>GW: Verify JWT, tenant and authorize requested tool
+    GW->>GW: Sign short-lived EdDSA context after authorization
+    GW->>DB: BEGIN; SET LOCAL tenant; insert execution + signed context + outbox; COMMIT
+    OP->>DB: Claim with SKIP LOCKED; assign lease + fencing token; COMMIT
+    OP->>RS: XADD tenant/task/execution IDs only (may be duplicated)
+    OP->>DB: Mark published if owner + fencing token still match
+    RS-->>WK: XREADGROUP
+    WK->>DB: Claim execution lease + increment fencing token; COMMIT
+    WK->>DB: Load execution/context with tenant RLS
+    WK->>WK: Verify EdDSA, kid, iss/aud, time and identity claims
+    WK->>DB: Recheck active tool policy, permissions and cancellation
+    WK->>DB: Atomically reserve budget, execute pure math.add, persist result and commit
+    alt Allowed and reserved
+        WK->>DB: Settle budget, persist result/audit if lease token is current; COMMIT
+        WK->>RS: XACK
+    else Denied or cancelled
+        WK->>DB: Record denial / cancellation
+        WK->>RS: XACK
+    end
+    Note over WK,TL: Unknown external outcome requires reconciliation, not blind retry
+    Note over WK,DB: Expired context or missing verifier config leaves the stream entry pending for refresh and XAUTOCLAIM recovery

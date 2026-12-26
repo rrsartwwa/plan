@@ -1,0 +1,10 @@
+BEGIN;
+ALTER TABLE tool_executions ADD COLUMN reserved_cost numeric(20,6) NOT NULL DEFAULT 0 CHECK (reserved_cost>=0);
+ALTER TABLE tool_executions ADD COLUMN attempt_count integer NOT NULL DEFAULT 0 CHECK(attempt_count>=0);
+ALTER TABLE tool_executions ADD COLUMN next_attempt_at timestamptz;
+ALTER TABLE tool_executions ADD COLUMN last_error text;
+ALTER TABLE outbox_events ADD COLUMN claimed_until timestamptz;
+ALTER TABLE outbox_events ADD COLUMN claim_token uuid;
+CREATE INDEX idx_execution_retry ON tool_executions(tenant_id,next_attempt_at) WHERE status='RETRY_WAIT';
+CREATE INDEX idx_outbox_claim ON outbox_events(tenant_id,created_at) WHERE published_at IS NULL;
+COMMIT;

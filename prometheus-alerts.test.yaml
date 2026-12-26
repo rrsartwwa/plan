@@ -1,0 +1,77 @@
+# Synthetic time series only. Run: promtool test rules prometheus-alerts.test.yaml
+rule_files:
+  - prometheus-alerts.yaml
+evaluation_interval: 1m
+tests:
+  - name: target down fires after 2m
+    interval: 1m
+    input_series:
+      - series: 'up{job="agent-gateway",instance="gateway-1"}'
+        values: '0+0x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: AgentGatewayTargetDown
+        exp_alerts:
+          - exp_labels: {job: agent-gateway, instance: gateway-1, severity: critical, priority: P0}
+            exp_annotations:
+              summary: Agent Gateway scrape target unavailable
+              description: Prometheus cannot scrape agent-gateway for 2 minutes. Check target discovery and service health.
+  - name: high 5xx rate fires
+    interval: 1m
+    input_series:
+      - series: 'agent_gateway_requests_total{status_class="5xx"}'
+        values: '0+12x20'
+      - series: 'agent_gateway_requests_total{status_class="2xx"}'
+        values: '0+108x20'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: AgentGatewayHigh5xxRate
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P1}
+            exp_annotations:
+              summary: Agent Gateway HTTP 5xx ratio above example threshold
+              description: 5xx ratio above 5% with nontrivial traffic; confirm SLO before production use.
+  - name: high p95 latency fires
+    interval: 1m
+    input_series:
+      - series: 'agent_gateway_request_duration_seconds_bucket{le="1"}'
+        values: '0+10x25'
+      - series: 'agent_gateway_request_duration_seconds_bucket{le="2"}'
+        values: '0+20x25'
+      - series: 'agent_gateway_request_duration_seconds_bucket{le="5"}'
+        values: '0+120x25'
+      - series: 'agent_gateway_request_duration_seconds_bucket{le="+Inf"}'
+        values: '0+120x25'
+      - series: 'agent_gateway_request_duration_seconds_count'
+        values: '0+120x25'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AgentGatewayHighP95Latency
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P1}
+            exp_annotations:
+              summary: Agent Gateway p95 latency exceeds example threshold
+              description: p95 request duration above 2 seconds; tune threshold and histogram buckets.
+  - name: worker failures fire
+    interval: 1m
+    input_series:
+      - series: 'agent_gateway_worker_jobs_total{outcome="failed"}'
+        values: '0+12x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: AgentGatewayWorkerFailures
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P1}
+            exp_annotations:
+              summary: Python worker failure rate elevated
+              description: Worker failures exceed example rate of 0.1 jobs/second.
+  - name: missing metrics fires
+    interval: 1m
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AgentGatewayMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P1}
+            exp_annotations:
+              summary: Agent Gateway request metric missing
+              description: Check instrumentation, exporter, and Prometheus scrape configuration.

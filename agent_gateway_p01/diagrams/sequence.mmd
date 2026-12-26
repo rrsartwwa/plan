@@ -1,0 +1,31 @@
+sequenceDiagram
+    autonumber
+    participant CI as CI/CD
+    participant DB as PostgreSQL
+    participant GW as FastAPI Gateway
+    participant OP as Outbox Publisher
+    participant RS as Redis Streams
+    participant WK as Python Worker
+    participant TL as Tool
+    CI->>DB: Apply 001_up.sql (migration role)
+    CI->>DB: Run pytest RLS suite (runtime role)
+    CI->>GW: Deploy Gateway
+    CI->>OP: Deploy Outbox Publisher
+    CI->>WK: Deploy Worker
+    GW->>GW: Verify JWT, tenant and PEP
+    GW->>DB: BEGIN; SET LOCAL tenant; insert task + outbox; COMMIT
+    OP->>DB: Claim unpublished outbox event
+    OP->>RS: XADD event (may be duplicated)
+    OP->>DB: Mark published
+    RS-->>WK: XREADGROUP
+    WK->>DB: Verify task, tenant, policy, cancel and reserve budget
+    alt Allowed and reserved
+        WK->>TL: Execute with stable idempotency key
+        TL-->>WK: Result
+        WK->>DB: Persist result, settle budget, audit
+        WK->>RS: XACK
+    else Denied or cancelled
+        WK->>DB: Record denial / cancellation
+        WK->>RS: XACK
+    end
+    Note over WK,TL: Unknown external outcome requires reconciliation, not blind retry
